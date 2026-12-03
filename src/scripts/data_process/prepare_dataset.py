@@ -24,7 +24,6 @@ from pathlib import Path
 from string import Template
 
 import regex as re
-from glossing.igt import gloss_string_to_word_glosses
 
 lang = "Tiriki"
 metalang = "English"
@@ -35,46 +34,40 @@ splits = ["train", "eval", "test"]
 templates = {
     "t2sg_interleaved": Template(
         "Predict the glosses and morphological segmentation (in parentheses) "
-        "for the following text in $lang.\n"
-        "\n"
+        "for the following text in $lang.\n\n"
         "Text in $lang: $transcription\n"
-        "Translation in $metalang: $translation\n"
-        "\n"
+        "Translation in $metalang: $translation\n\n"
         "Output: "
     ),
     "t2g": Template(
-        "Predict the glosses for the following text in $lang.\n"
-        "\n"
+        "Predict the glosses for the following text in $lang.\n\n"
         "Text in $lang: $transcription\n"
-        "Translation in $metalang: $translation\n"
-        "\n"
+        "Translation in $metalang: $translation\n\n"
         "Glosses: "
     ),
     "s2g": Template(
-        "Predict the glosses for the following text in $lang.\n"
-        "\n"
+        "Predict the glosses for the following text in $lang.\n\n"
         "Text in $lang: $segmentation\n"
-        "Translation in $metalang: $translation\n"
-        "\n"
+        "Translation in $metalang: $translation\n\n"
         "Glosses: "
     ),
 }
 
 # Morpheme boundaries, as in polygloss/data/model.py
 morph_boundaries = ["-", "="]
-boundary_pattern = re.compile("|".join(re.escape(b) for b in morph_boundaries))
+boundary_pattern = "|".join(morph_boundaries)
+
+punct = r"(?:(?![-='’])\p{P})"
+word_char = r"[\p{L}\p{N}\p{M}'’]"
 
 
 class DataError(ValueError):
     pass
 
 
-punct = r"(?:(?![-='’])\p{P})"
-word_char = r"[\p{L}\p{N}\p{M}'’]"
 # Prepares the prompt, similar to _prepare_prompt_fields w/in polygloss/src/dataset/prepare_dataset.py
 def normalize(text: str | None) -> str:
-    """NFC normalization and collapsed whitespaces. 
-        Ensures unicode chars are normalized.
+    """NFC normalization and collapsed whitespaces. Ensures unicode chars are normalized.
     """
     if text is None:
         return ""
@@ -84,18 +77,10 @@ def normalize(text: str | None) -> str:
     return " ".join(text.split())
 
 
-def prepare_fields(row: dict) -> dict:
-    translation = normalize(row.get("translation"))
-    if not translation or translation == "Unknown":
-        translation = "None" 
-    return {
-        "transcription": normalize(row.get("transcription")),
-        "segmentation": normalize(row.get("segmentation")),
-        "glosses": normalize(row.get("gloss")),
-        "translation": translation,
-        "lang": lang,
-        "metalang": metalang,
-    }
+def words(text: str) -> list[str]:
+    """Split into words, dropping punctuation-only tokens (same as glossing.igt.gloss_string_to_word_glosses)."""
+    return [w for w in text.split()
+            if not re.fullmatch(r"\p{P}+", w) or any(k in w for k in ("??", "'", "-"))]
 
 
 # Functions to interleave segments, same as create_interleaved_segments and
@@ -108,25 +93,18 @@ def create_interleaved(id_: str, segmentation: str, glosses: str) -> str:
         We would return
             "DET(the) cat(cat)-PL(s) run.SG(run)"
     """
-    seg_words = gloss_string_to_word_glosses(segmentation)
-    gloss_words = gloss_string_to_word_glosses(glosses)
+    seg_words, gloss_words = words(segmentation), words(glosses)
     if len(seg_words) != len(gloss_words):
-        raise DataError(
-            f"{id_}: word count mismatch ({len(seg_words)} segmented words vs "
-            f"{len(gloss_words)} gloss words)\n  S: {segmentation}\n  G: {glosses}"
-        )
+        raise DataError(f"{id_}: word count mismatch ({len(seg_words)} segmented words vs "
+                        f"{len(gloss_words)} gloss words)\n  S: {segmentation}\n  G: {glosses}")
     out = []
     for s_word, g_word in zip(seg_words, gloss_words):
         segments = re.split(boundary_pattern, s_word)
         gloss_parts = re.split(boundary_pattern, g_word)
         if len(segments) != len(gloss_parts):
-            raise DataError(
-                f"{id_}: morpheme count mismatch in '{s_word}' / '{g_word}'"
-            )
+            raise DataError(f"{id_}: morpheme count mismatch in '{s_word}' / '{g_word}'")
         dividers = re.findall(boundary_pattern, g_word) + [""]
-        out.append(
-            "".join(f"{g}({s}){d}" for g, s, d in zip(gloss_parts, segments, dividers))
-        )
+        out.append("".join(f"{g}({s}){d}" for g, s, d in zip(gloss_parts, segments, dividers)))
     return " ".join(out)
 
 
@@ -136,102 +114,87 @@ def split_interleaved(interleaved: str) -> tuple[str, str]:
     empty segment, same as PolyGloss evaluation code."""
     seg_words, gloss_words = [], []
     for word in interleaved.split():
-        pieces = re.split(boundary_pattern, word)
         dividers = re.findall(boundary_pattern, word) + [""]
-        segs, glosses = [], []
-        for piece in pieces:
+        seg = gloss = ""
+        for piece, d in zip(re.split(boundary_pattern, word), dividers):
             m = re.match(r"(.*)\((.*)\)", piece)
-            if m:
-                glosses.append(m.group(1))
-                segs.append(m.group(2))
-            else:
-                glosses.append(piece)
-                segs.append("")
-        seg_words.append("".join(f"{s}{d}" for s, d in zip(segs, dividers)))
-        gloss_words.append("".join(f"{g}{d}" for g, d in zip(glosses, dividers)))
+            g, s = (m[1], m[2]) if m else (piece, "")
+            gloss += g + d
+            seg += s + d
+        seg_words.append(seg)
+        gloss_words.append(gloss)
     return " ".join(seg_words), " ".join(gloss_words)
 
 
-# Checks, parentheses could be misread as interleaved brackets.
-def check_row(id_: str, f: dict) -> None:
-    for key in ["transcription", "segmentation", "glosses"]:
+def make_examples(row: dict, split: str, interleaved_only: bool) -> list[dict]:
+    id_ = str(row["id"])
+    translation = normalize(row.get("translation"))
+    f = {
+        "transcription": normalize(row.get("transcription")),
+        "segmentation": normalize(row.get("segmentation")),
+        "glosses": normalize(row.get("gloss")),
+        "translation": translation if translation and translation != "Unknown" else "None",
+        "lang": lang,
+        "metalang": metalang,
+    }
+    # Checks, parentheses could be misread as interleaved brackets.
+    for key in ("transcription", "segmentation", "glosses"):
         if not f[key]:
             raise DataError(f"{id_}: empty {key}")
-    for key in ["segmentation", "glosses"]:
-        if "(" in f[key] or ")" in f[key]:
+        if key != "transcription" and ("(" in f[key] or ")" in f[key]):
             raise DataError(f"{id_}: '(' or ')' in {key}: {f[key]}")
 
-
-# Data conversion
-def convert_split(rows: list[dict], split: str, interleaved_only: bool):
-    examples, errors = [], []
-    for row in rows:
-        id_ = str(row["id"])
-        f = prepare_fields(row)
-        try:
-            check_row(id_, f)
-            label = create_interleaved(id_, f["segmentation"], f["glosses"])
-        except DataError as e:
-            errors.append(str(e))
-            continue
-
-        tasks = [("t2sg_interleaved", label)]
-        if split != "test" and not interleaved_only:
-            tasks += [("t2g", f["glosses"]), ("s2g", f["glosses"])]
-        for task, target in tasks:
-            examples.append(
-                {"input": templates[task].substitute(f), "label": target, "task": task, "id": id_}
-            )
-    return examples, errors
-
-
-def read_jsonl(path: Path) -> list[dict]:
-    with open(path, encoding="utf-8") as fh:
-        return [json.loads(line) for line in fh if line.strip()]
-
-
-def write_jsonl(path: Path, rows: list[dict]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
-        for r in rows:
-            fh.write(json.dumps(r, ensure_ascii=False) + "\n")
+    tasks = [("t2sg_interleaved", create_interleaved(id_, f["segmentation"], f["glosses"]))]
+    if split != "test" and not interleaved_only:
+        tasks += [("t2g", f["glosses"]), ("s2g", f["glosses"])]
+    return [{"input": templates[t].substitute(f), "label": label, "task": t, "id": id_}
+            for t, label in tasks]
 
 
 def main() -> int:
     p = argparse.ArgumentParser(description="Convert Tiriki JSONL splits into PolyGloss's interleaved format.")
     p.add_argument("--in-dir", type=Path, required=True)
     p.add_argument("--out-dir", type=Path, required=True)
-    p.add_argument("--interleaved-only", action="store_true",
-                   help="only make transcription -> interleaved examples")
+    p.add_argument("--interleaved-only", action="store_true")
     args = p.parse_args()
 
-    all_errors = []
+    all_errors, lengths = [], {}
     for split in splits:
-        rows = read_jsonl(args.in_dir / f"{split}.jsonl")
-        examples, errors = convert_split(rows, split, args.interleaved_only)
-        all_errors += errors
+        with open(args.in_dir / f"{split}.jsonl", encoding="utf-8") as fh:
+            rows = [json.loads(line) for line in fh if line.strip()]
+
+        examples, errors = [], []
+        for row in rows:
+            try:
+                examples += make_examples(row, split, args.interleaved_only)
+            except DataError as e:
+                errors.append(str(e))
+
         counts = Counter(e["task"] for e in examples)
-        n_tbd = sum("TBD" in e["label"].upper() for e in examples
-                    if e["task"] == "t2sg_interleaved")
-        print(f"{split}: {len(rows)} lines -> {len(examples)} examples "
-              f"{dict(counts)}; {len(errors)} errors; {n_tbd} lines with TBD")
-        if not errors:
-            write_jsonl(args.out_dir / f"{split}.jsonl", examples)
+        n_tbd = sum("TBD" in e["label"].upper() for e in examples if e["task"] == "t2sg_interleaved")
+        print(f"{split}: {len(rows)} lines -> {len(examples)} examples {dict(counts)}; "
+              f"{len(errors)} errors; {n_tbd} lines with TBD")
+
+        if errors:  # don't write a split that has bad lines
+            all_errors += errors
+            continue
+        args.out_dir.mkdir(parents=True, exist_ok=True)
+        with open(args.out_dir / f"{split}.jsonl", "w", encoding="utf-8") as fh:
+            for e in examples:
+                fh.write(json.dumps(e, ensure_ascii=False) + "\n")
+        # Byte lengths, for choosing max_length (ByT5 counts bytes, +1 for </s>).
+        lengths[split] = (max(len(e["input"].encode()) for e in examples) + 1,
+                          max(len(e["label"].encode()) for e in examples) + 1)
 
     if all_errors:
-        print(f"\n{len(all_errors)} lines failed; nothing written for those splits.",
-              file=sys.stderr)
-        for e in all_errors:
-            print(e, file=sys.stderr)
+        print(f"\n{len(all_errors)} lines failed; nothing written for those splits.", file=sys.stderr)
+        print("\n".join(all_errors), file=sys.stderr)
         return 1
 
-    # Byte lengths, for choosing max_length (ByT5 counts bytes, +1 for </s>).
-    for split in splits:
-        ex = read_jsonl(args.out_dir / f"{split}.jsonl")
-        max_in = max(len(e["input"].encode("utf-8")) for e in ex) + 1
-        max_out = max(len(e["label"].encode("utf-8")) for e in ex) + 1
+    for split, (max_in, max_out) in lengths.items():
         print(f"{split}: longest input {max_in} bytes, longest label {max_out} bytes")
     return 0
+
 
 if __name__ == "__main__":
     sys.exit(main())

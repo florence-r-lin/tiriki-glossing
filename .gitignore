@@ -12,6 +12,8 @@ venv/
 # Model outputs (large; kept locally)
 checkpoints/
 outputs/
+results/
+3task-results/
  
 # Corpus data: never commit (see README "Data policy").
 # The corpus lives outside the repo; these catch accidental copies.
