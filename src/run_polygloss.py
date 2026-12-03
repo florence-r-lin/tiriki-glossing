@@ -1,13 +1,20 @@
-# usage: CUDA_VISIBLE_DEVICES=0 python3 test.py
+# usage: CUDA_VISIBLE_DEVICES=1 python3 src/run_polygloss.py
+# add flag --base to run base model without adapter attached
+
 from peft import PeftModel
 from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
+import sys
 
 model_id = "lecslab/polygloss-byt5-interleaved-2025-12-28"
-adapter_dir = "checkpoints/lora_r8"
+adapter_dir = "checkpoints/lora_r16"
+use_adapter = "--base" not in sys.argv
 
 tokenizer = AutoTokenizer.from_pretrained(model_id)
 model = AutoModelForSeq2SeqLM.from_pretrained(model_id, trust_remote_code=True)
-model = PeftModel.from_pretrained(model, adapter_dir).to("cuda").eval()
+if use_adapter:
+        model = PeftModel.from_pretrained(model, adapter_dir)
+        print("Running Polygloss with attached adapter")
+model = model.to("cuda").eval()
 
 # Uses template from polygloss.interleaved.t2sg.prompt
 template = (

@@ -9,9 +9,9 @@ Additions to PolyGloss: lowercase segmentation first and leave out lines with TB
 
 Usage:
     cd tiriki-glossing/src/scripts
-    python3 -m evaluation.evaluate tiriki-corpus/baseline/baseline_eval.jsonl
-    python3 -m evaluation.evaluate tiriki-corpus/baseline/baseline_test.jsonl
-    python3 -m evaluation.evaluate ../../tiriki-corpus/results/test_predictions_lora_r16.jsonl
+    python3 -m evaluation.evaluate ../../tiriki-corpus/baseline/baseline_eval.jsonl
+    python3 -m evaluation.evaluate ../../tiriki-corpus/baseline/baseline_test.jsonl
+    python3 -m evaluation.evaluate ../../tiriki-corpus/outputs/lora_r16_test.jsonl
 """
 
 import json

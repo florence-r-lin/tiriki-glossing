@@ -1,11 +1,11 @@
 """Runs base PolyGloss model (no LoRA) on every interleaved example in a split and save the predictions.
 
 Usage:
-    python3 tiriki-glossing/src/scripts/baseline.py tiriki-glossing/tiriki-corpus/processed/eval.jsonl tiriki-glossing/tiriki-corpus/outputs/baseline_eval.jsonl
-    python3 tiriki-glossing/src/scripts/baseline.py tiriki-glossing/tiriki-corpus/processed/test.jsonl tiriki-glossing/tiriki-corpus/outputs/baseline_test.jsonl
+    CUDA_VISIBLE_DEVICES=1 python3 tiriki-glossing/src/scripts/baseline.py tiriki-glossing/tiriki-corpus/processed/eval.jsonl tiriki-glossing/tiriki-corpus/baseline/baseline_eval.jsonl
+    CUDA_VISIBLE_DEVICES=1 python3 tiriki-glossing/src/scripts/baseline.py tiriki-glossing/tiriki-corpus/processed/test.jsonl tiriki-glossing/tiriki-corpus/baseline/baseline_test.jsonl
 
 3rd argument: folder w/ LoRA adapter. For generating glosses w/ attached adapter
-    python3 tiriki-glossing/src/scripts/run_baseline.py tiriki-glossing/tiriki-corpus/processed/eval.jsonl tiriki-glossing/outputs/lora_r8_eval.jsonl tiriki-glossing/checkpoints/lora_r8
+    CUDA_VISIBLE_DEVICES=1 python3 tiriki-glossing/src/scripts/baseline.py tiriki-glossing/tiriki-corpus/processed/test.jsonl tiriki-glossing/tiriki-corpus/outputs/lora_r16_test.jsonl tiriki-glossing/checkpoints/lora_r16
 
 """
 

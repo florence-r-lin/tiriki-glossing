@@ -1,4 +1,6 @@
-# usage: CUDA_VISIBLE_DEVICES=1 python3 tiriki-glossing/src/scripts/evaluation/predict.py
+"""Same functionality as baseline.py, can ignore.
+Usage: CUDA_VISIBLE_DEVICES=1 python3 tiriki-glossing/src/scripts/evaluation/predict.py
+"""
 import json
 import os
 
