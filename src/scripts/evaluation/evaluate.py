@@ -2,7 +2,10 @@
 (https://github.com/lecs-lab/polygloss).
 
   - gloss MER: morpheme error rate on the glosses (lower is better)
+  - gloss word accuracy: % of gloss words that match the gold word in the same position
+  - gloss BLEU, word/morpheme: BLEU on words or morphemes tokenized, 0-1 (higher is better) 
   - seg F1: morpheme F1 on the segmentation (higher is better)
+  - seg CER: character error rate on segmentation (lower is better)
   - alignment: whether predicted segments and glosses line up (1 = perfect)
 
 Additions to PolyGloss: lowercase segmentation first and leave out lines with TBD
@@ -49,6 +52,13 @@ def segmentation_f1(generation: str, label: str) -> float:
     return 2 * precision * recall / (precision + recall) if precision + recall > 0 else 0
 
 
+def segmentation_cer(generation: str, label: str) -> float:
+    generation, label = generation.lower(), label.lower()
+    if not label:
+        return float(len(generation) > 0)
+    return min(editdistance.eval(generation, label) / len(label), 1)
+
+
 def alignment(segments: str, glosses: str) -> float:
     segments = " ".join(gloss_string_to_word_glosses(segments))
     glosses = " ".join(gloss_string_to_word_glosses(glosses))
@@ -78,10 +88,15 @@ def score(rows: list[dict]) -> dict:
         s, g = split_interleaved(r["label"])
         std_seg.append(s)
         std_gloss.append(g)
+    gloss = evaluate_glosses(pred_gloss, std_gloss)
     return {
         "lines": len(rows),
-        "gloss MER": evaluate_glosses(pred_gloss, std_gloss)["morphemes"]["error_rate"],
+        "gloss MER": gloss["morphemes"]["error_rate"],
+        "gloss word acc": gloss["words"]["accuracy"]["micro"],
+        "gloss BLEU (word)": gloss["words"]["bleu"],
+        "gloss BLEU (morph)": gloss["morphemes"]["bleu"],
         "seg F1": sum(map(segmentation_f1, pred_seg, std_seg)) / len(rows),
+        "seg CER": sum(map(segmentation_cer, pred_seg, std_seg)) / len(rows),
         "alignment": sum(map(alignment, pred_seg, pred_gloss)) / len(rows),
     }
 
@@ -98,7 +113,10 @@ if __name__ == "__main__":
 
     results = {"all": score(rows)} | {name: score(group) for name, group in groups.items()}
     for name, m in results.items():
-        print(name, m["lines"], "lines", "gloss MER", m["gloss MER"], "seg F1", m["seg F1"], "alignment", m["alignment"])
+        print(f"{name} ({m['lines']} lines)")
+        for metric, value in m.items():
+            if metric != "lines":
+                print(f"  {metric:<20} {value:.4f}")
 
     with open(Path(sys.argv[1]).with_suffix(".scores.json"), "w", encoding="utf-8") as fh:
         json.dump(results, fh, indent=2)
